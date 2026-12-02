@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Zlib
 
-#include "artwork/lastfm.h"
+#include "artwork/musicbrainz.h"
 #include "discord_rpc.h"
 #include <deadbeef/deadbeef.h>
 #include <stdbool.h>
@@ -195,21 +195,21 @@ updateDiscordPresence (void *_) {
     static const char *artist_keys[4] = {"artist", "album artist", "composer", "performer"};
 #define ARTIST_KEY_COUNT (sizeof(artist_keys) / sizeof(artist_keys[0]))
 
-    char lastfm_link[MAX_LEN];
-    if (deadbeef->conf_get_int("discord_presence.lastfm_cover", 1)) {
-        char lastfm_album[MAX_LEN];
-        *lastfm_album = 0;
-        deadbeef->pl_get_meta(nowplaying, "album", lastfm_album, MAX_LEN);
+    char musicbrainz_link[MAX_LEN];
+    if (deadbeef->conf_get_int("discord_presence.musicbrainz_cover", 1)) {
+        char musicbrainz_album[MAX_LEN];
+        *musicbrainz_album = 0;
+        deadbeef->pl_get_meta(nowplaying, "album", musicbrainz_album, MAX_LEN);
 
-        if (lastfm_album[0]) {
-            char lastfm_artist[MAX_LEN];
+        if (musicbrainz_album[0]) {
+            char musicbrainz_artist[MAX_LEN];
             for (int i = 0; i < ARTIST_KEY_COUNT; ++i) {
-                *lastfm_artist = 0;
-                deadbeef->pl_get_meta(nowplaying, artist_keys[i], lastfm_artist, MAX_LEN);
-                if (lastfm_artist[0]) {
-                    int ret = fetch_from_lastfm(lastfm_artist, lastfm_album, lastfm_link, MAX_LEN);
+                *musicbrainz_artist = 0;
+                deadbeef->pl_get_meta(nowplaying, artist_keys[i], musicbrainz_artist, MAX_LEN);
+                if (musicbrainz_artist[0]) {
+                    int ret = fetch_from_musicbrainz(musicbrainz_artist, musicbrainz_album, musicbrainz_link, MAX_LEN);
                     if (ret > 0) {
-                        discordPresence.largeImageKey = lastfm_link;
+                        discordPresence.largeImageKey = musicbrainz_link;
                         break;
                     }
                 }
@@ -345,7 +345,7 @@ static const char settings_dlg[] =
     "property \"Icon text format\" entry discord_presence.icon_script \"%album%\";\n"
     "property \"Show paused icon\" checkbox discord_presence.paused_icon 1;\n"
     "property \"Hide presence on pause\" checkbox discord_presence.hide_on_pause 1;\n"
-    "property \"Display cover from last.fm\" checkbox discord_presence.lastfm_cover 1;\n"
+    "property \"Display cover from MusicBrainz\" checkbox discord_presence.musicbrainz_cover 1;\n"
     "property \"Use default deadbeef icon\" checkbox discord_presence.default_icon 1;\n";
 
 DB_misc_t plugin = {
@@ -353,7 +353,7 @@ DB_misc_t plugin = {
     .plugin.api_vminor = 10,
     .plugin.type = DB_PLUGIN_MISC,
     .plugin.version_major = 1,
-    .plugin.version_minor = 7,
+    .plugin.version_minor = 8,
     .plugin.id = "discord_presence",
     .plugin.name = "Discord Rich Presence Plugin",
     .plugin.descr = "Discord Rich Presence Plugin shows your current playing track on your Discord status.\n"

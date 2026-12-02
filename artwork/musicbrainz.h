@@ -1,6 +1,6 @@
 /*
     DeaDBeeF -- the music player
-    Copyright (C) 2009-2021 Alexey Yakovenko and other contributors
+    Copyright (C) 2009-2021 Oleksiy Yakovenko and other contributors
 
     This software is provided 'as-is', without any express or implied
     warranty.  In no event will the authors be held liable for any damages
@@ -21,10 +21,10 @@
     3. This notice may not be removed or altered from any source distribution.
 */
 
-#ifndef __LASTFM_H
-#define __LASTFM_H
+#ifndef __MUSICBRAINZ_H
+#define __MUSICBRAINZ_H
 
 int
-fetch_from_lastfm (const char *artist, const char *album, char *dest, const int dest_len);
+fetch_from_musicbrainz (const char *artist, const char *album, const char *dest, const int dest_len);
 
 #endif

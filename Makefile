@@ -34,7 +34,7 @@ ifeq ($(UNAME_S),Darwin)
 endif
 PLUGNAME=discord_presence
 LIBS=libdiscord-rpc.a -lpthread
-ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/lastfm.o
+ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/musicbrainz.o
 
 all: libdiscord-rpc.a discord_presence
 
