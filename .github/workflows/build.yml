@@ -25,14 +25,14 @@ jobs:
     - name: Build ddb_discord_presence with debugging symbols
       run: make clean && make DEBUG=1 && mkdir binary_debug && make install PREFIX=./binary_debug
     - name: Upload artifact linux-${{ steps.vars.outputs.sha_short }}.zip
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       if: ${{ !env.ACT }}
       with:
         name: linux-${{ steps.vars.outputs.sha_short }}
         path: ./binary
     - name: Upload artifact linux-debug-${{ steps.vars.outputs.sha_short }}.zip
       if: ${{ !env.ACT }}
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       with:
         name: linux-debug-${{ steps.vars.outputs.sha_short }}
         path: ./binary_debug
@@ -65,12 +65,12 @@ jobs:
        shell: msys2 {0}
        run: make clean && make DEBUG=1 CC=gcc && mkdir binary_debug && make install PREFIX=./binary_debug
      - name: Upload artifact windows-${{ steps.vars.outputs.sha_short }}.zip
-       uses: actions/upload-artifact@v3
+       uses: actions/upload-artifact@v7
        with:
          name: windows-${{ steps.vars.outputs.sha_short }}
          path: ./binary
      - name: Upload artifact windows-debug-${{ steps.vars.outputs.sha_short }}.zip
-       uses: actions/upload-artifact@v3
+       uses: actions/upload-artifact@v7
        with:
          name: windows-debug-${{ steps.vars.outputs.sha_short }}
          path: ./binary_debug
@@ -102,13 +102,13 @@ jobs:
     - name: Combine both archs with debugging symbols
       run: lipo -create -output binary_debug/discord_presence.dylib binary_debug/arm64/discord_presence.dylib binary_debug/x86_64/discord_presence.dylib && rm -r binary_debug/x86_64 binary_debug/arm64
     - name: Upload artifact macos-${{ steps.vars.outputs.sha_short }}.zip
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       if: ${{ !env.ACT }}
       with:
         name: macos-${{ steps.vars.outputs.sha_short }}
         path: ./binary
     - name: Upload artifact macos-debug-${{ steps.vars.outputs.sha_short }}.zip
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       if: ${{ !env.ACT }}
       with:
         name: macos-debug-${{ steps.vars.outputs.sha_short }}
