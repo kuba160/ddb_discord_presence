@@ -28,6 +28,8 @@ Submodules are not updated automatically: run `git submodule update --init` firs
 
 To compile discord_presence plugin simply do `make` and `sudo make install`. For debug build, compile with `make DEBUG=1`.
 
+Album art from MusicBrainz needs libcurl development headers (e.g. `libcurl4-openssl-dev` on Debian/Ubuntu, `curl` on Arch). Cover art is looked up in the Cover Art Archive using the `MUSICBRAINZ_ALBUMID` / `MUSICBRAINZ_RELEASEGROUPID` tags written by MusicBrainz Picard.
+
 ## Troubleshooting
 
 #### Plugin not working with discord installed through flatpak

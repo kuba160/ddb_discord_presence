@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Zlib
 
 #include "artwork/lastfm.h"
+#include "artwork/musicbrainz.h"
 #include "discord_rpc.h"
 #include <deadbeef/deadbeef.h>
 #include <stdbool.h>
@@ -93,6 +94,20 @@ is_streaming () {
         deadbeef->pl_item_unref(nowplaying);
         deadbeef->pl_unlock();
         return result;
+    }
+    return false;
+}
+
+// Reads the first non-empty tag out of a list of possible key spellings
+// (APEv2/Vorbis/ID3 taggers don't agree on casing). Returns true if found.
+static bool
+get_meta_variants (DB_playItem_t *it, const char *const *keys, char *out, int out_len) {
+    *out = 0;
+    for (int i = 0; keys[i]; i++) {
+        if (deadbeef->pl_get_meta(it, keys[i], out, out_len) && *out) {
+            return true;
+        }
+        *out = 0;
     }
     return false;
 }
@@ -195,8 +210,31 @@ updateDiscordPresence (void *_) {
     static const char *artist_keys[4] = {"artist", "album artist", "composer", "performer"};
 #define ARTIST_KEY_COUNT (sizeof(artist_keys) / sizeof(artist_keys[0]))
 
+    // Cover art: MusicBrainz Cover Art Archive first (uses the MBIDs Picard writes into the tags),
+    // Last.fm as an optional fallback.
+    char cover_link[MAX_LEN];
+    int cover_found = 0;
+    *cover_link = 0;
+
+    if (deadbeef->conf_get_int("discord_presence.musicbrainz_cover", 1)) {
+        static const char *release_keys[] = {"MUSICBRAINZ_ALBUMID", "musicbrainz_albumid", "MusicBrainz Album Id", NULL};
+        static const char *rg_keys[] = {"MUSICBRAINZ_RELEASEGROUPID", "musicbrainz_releasegroupid", "MusicBrainz Release Group Id", NULL};
+        char release_mbid[64];
+        char rg_mbid[64];
+        get_meta_variants(nowplaying, release_keys, release_mbid, sizeof(release_mbid));
+        get_meta_variants(nowplaying, rg_keys, rg_mbid, sizeof(rg_mbid));
+        trace("musicbrainz ids: release=\"%s\" release group=\"%s\"\n", release_mbid, rg_mbid);
+
+        if (fetch_from_musicbrainz(release_mbid, rg_mbid, cover_link, MAX_LEN) > 0) {
+            trace("musicbrainz cover: %s\n", cover_link);
+            discordPresence.largeImageKey = cover_link;
+            cover_found = 1;
+        }
+    }
+
     char lastfm_link[MAX_LEN];
-    if (deadbeef->conf_get_int("discord_presence.lastfm_cover", 1)) {
+    *lastfm_link = 0;
+    if (!cover_found && deadbeef->conf_get_int("discord_presence.lastfm_cover", 1)) {
         char lastfm_album[MAX_LEN];
         *lastfm_album = 0;
         deadbeef->pl_get_meta(nowplaying, "album", lastfm_album, MAX_LEN);
@@ -307,6 +345,7 @@ discord_presence_message (uint32_t id, uintptr_t ctx, uint32_t p1, uint32_t p2) 
 
 static int
 discord_presence_start () {
+    musicbrainz_init();
     int enable = deadbeef->conf_get_int("discord_presence.enable", 1);
     if (enable) {
         discordInit();
@@ -334,6 +373,7 @@ discord_presence_stop () {
         Discord_Shutdown();
         discord_enabled = 0;
     }
+    musicbrainz_cleanup();
     return 0;
 }
 
@@ -345,7 +385,8 @@ static const char settings_dlg[] =
     "property \"Icon text format\" entry discord_presence.icon_script \"%album%\";\n"
     "property \"Show paused icon\" checkbox discord_presence.paused_icon 1;\n"
     "property \"Hide presence on pause\" checkbox discord_presence.hide_on_pause 1;\n"
-    "property \"Display cover from last.fm\" checkbox discord_presence.lastfm_cover 1;\n"
+    "property \"Display cover from MusicBrainz (needs MusicBrainz tags)\" checkbox discord_presence.musicbrainz_cover 1;\n"
+    "property \"Display cover from last.fm (fallback)\" checkbox discord_presence.lastfm_cover 1;\n"
     "property \"Use default deadbeef icon\" checkbox discord_presence.default_icon 1;\n";
 
 DB_misc_t plugin = {

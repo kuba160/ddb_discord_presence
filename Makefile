@@ -33,8 +33,11 @@ ifeq ($(UNAME_S),Darwin)
     PREFIX=$(DEADBEEF_OSX)/Contents/Resources
 endif
 PLUGNAME=discord_presence
-LIBS=libdiscord-rpc.a -lpthread
-ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/lastfm.o
+CURL_LIBS:=$(shell pkg-config --libs libcurl 2>/dev/null || echo -lcurl)
+CURL_CFLAGS:=$(shell pkg-config --cflags libcurl 2>/dev/null)
+CFLAGS+=$(CURL_CFLAGS)
+LIBS=libdiscord-rpc.a -lpthread $(CURL_LIBS)
+ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/lastfm.o artwork/musicbrainz.o
 
 all: libdiscord-rpc.a discord_presence
 

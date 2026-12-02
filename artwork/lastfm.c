@@ -72,6 +72,7 @@ int fetch_from_lastfm (const char *artist, const char *album, char *dest, const 
 
     trace("fetch_from_lastfm: query: %s\n", url);
     char buffer[1000];
+    buffer[0] = 0;
     /*const size_t size = */artwork_http_request(url, buffer, sizeof(buffer));
 
     free (url);
@@ -107,7 +108,7 @@ int fetch_from_lastfm (const char *artist, const char *album, char *dest, const 
 
     *end = '\0';
 
-    if (end - img > dest_len) {
+    if (end - img >= dest_len) {
         trace("fetch_from_lastfm: dest is too short\n");
         return -1;
     }
