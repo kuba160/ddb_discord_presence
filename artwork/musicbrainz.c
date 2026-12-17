@@ -49,7 +49,7 @@ extern DB_misc_t plugin;
 
 #define MB_ID_URL "https://musicbrainz.org/ws/2/release-group/?fmt=json&query=artist:%%22%s%%22%%20AND%%20release:%%22%s%%22"
 
-#define MB_ART_URL "https://coverartarchive.org/%s/%s/"
+#define MB_ART_URL "https://coverartarchive.org/%s/%s/front-250"
 
 #define MB_MAX_RETRIES 3
 #define MB_RETRY_DELAY_SECONDS 3
@@ -179,49 +179,12 @@ fetch_from_coverartarchive (const char *entity, const char *mbid, char *dest,
     if (!entity || !mbid || !dest || dest_len <= 0) {
         return -1;
     }
-    char art_url[200];
-    int url_len = snprintf(art_url, sizeof(art_url), MB_ART_URL, entity, mbid);
-    if (url_len < 0 || (size_t)url_len >= sizeof(art_url)) {
+    int url_len = snprintf(dest, dest_len, MB_ART_URL, entity, mbid);
+    if (url_len < 0 || url_len >= dest_len) {
+        dest[0] = 0;
         return -1;
     }
 
-    trace("fetch_from_musicbrainz: get art list for the MBID %s\n", art_url);
-    json_t *root = _fetch_json(art_url);
-    if (!root) {
-        return -1;
-    }
-
-    // prefer the front cover, otherwise take the first image
-    const char *image_url = NULL;
-    json_t *images = json_object_get(root, "images");
-    for (size_t i = 0; i < json_array_size(images); i++) {
-        json_t *image = json_array_get(images, i);
-        const char *url = json_string_value(json_object_get(json_object_get(image, "thumbnails"), "small"));
-        const int is_front = json_is_true(json_object_get(image, "front"));
-        if (url && (!image_url || is_front)) {
-            image_url = url;
-            if (is_front) {
-                break;
-            }
-        }
-    }
-
-    int res = -1;
-    if (image_url) {
-        size_t image_url_len = strlen(image_url);
-        if (image_url_len < (size_t)dest_len) {
-            memcpy(dest, image_url, image_url_len + 1);
-            res = (int)image_url_len;
-            trace("fetch_from_musicbrainz: selected cover image %s\n", image_url);
-        }
-        else {
-            trace("fetch_from_musicbrainz: destination buffer is too short\n");
-        }
-    }
-    else {
-        trace("fetch_from_musicbrainz: small thumb not found in response\n");
-    }
-
-    json_decref(root);
-    return res;
+    trace("fetch_from_musicbrainz: use cover image URL %s\n", dest);
+    return url_len;
 }
