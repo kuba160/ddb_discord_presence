@@ -13,6 +13,8 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v1
+    - name: Install Jansson
+      run: sudo apt-get update && sudo apt-get install -y libjansson-dev
     - name: Get sha_short
       id: vars
       run: echo "::set-output name=sha_short::$(git rev-parse --short HEAD)"
@@ -51,7 +53,7 @@ jobs:
        with:
           update: true
           install: >-
-            mingw-w64-x86_64-gcc wget make git patch tar
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-jansson wget make git patch tar
      - name: Download DeaDBeeF header
        shell: msys2 {0}
        run: wget https://raw.githubusercontent.com/DeaDBeeF-Player/deadbeef/1.8/deadbeef.h && mkdir deadbeef && mv deadbeef.h deadbeef/
@@ -81,6 +83,15 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v1
+    - name: Build universal Jansson
+      run: |
+        brew install cmake
+        git clone --branch v2.15.1 --depth 1 https://github.com/akheron/jansson.git /tmp/jansson
+        cmake -S /tmp/jansson -B /tmp/jansson-build \
+          -DCMAKE_INSTALL_PREFIX=/tmp/jansson-universal \
+          -DCMAKE_OSX_ARCHITECTURES='arm64;x86_64' \
+          -DBUILD_SHARED_LIBS=OFF
+        cmake --build /tmp/jansson-build --config Release --target install
     - name: Get sha_short
       id: vars
       run: echo "::set-output name=sha_short::$(git rev-parse --short HEAD)"
@@ -89,16 +100,16 @@ jobs:
     - name: Update submodules
       run: git submodule update --init && mkdir binary binary/x86_64 binary/arm64 && mkdir binary_debug binary_debug/x86_64 binary_debug/arm64
     - name: Build discord_presence (arm64)
-      run: CFLAGS="-target arm64-apple-macos11" CXXFLAGS="-target arm64-apple-macos11" make && make install PREFIX=./binary/arm64
+      run: JANSSON_CFLAGS="-I/tmp/jansson-universal/include" JANSSON_LIBS="-L/tmp/jansson-universal/lib -ljansson" CFLAGS="-target arm64-apple-macos11" CXXFLAGS="-target arm64-apple-macos11" make && make install PREFIX=./binary/arm64
     - name: Build discord_presence (x86_64)
-      run: make clean && CFLAGS="-target x86_64-apple-macos10.12" CXXFLAGS="-target x86_64-apple-macos10.12" make && make install PREFIX=./binary/x86_64
+      run: make clean && JANSSON_CFLAGS="-I/tmp/jansson-universal/include" JANSSON_LIBS="-L/tmp/jansson-universal/lib -ljansson" CFLAGS="-target x86_64-apple-macos10.12" CXXFLAGS="-target x86_64-apple-macos10.12" make && make install PREFIX=./binary/x86_64
     - name: Combine both archs
       run: lipo -create -output binary/discord_presence.dylib binary/arm64/discord_presence.dylib binary/x86_64/discord_presence.dylib && rm -r binary/x86_64 binary/arm64
 
     - name: Build discord_presence with debugging symbols (arm64)
-      run: make clean && CFLAGS="-target arm64-apple-macos11" CXXFLAGS="-target arm64-apple-macos11" make DEBUG=1 && make install PREFIX=./binary_debug/arm64
+      run: make clean && JANSSON_CFLAGS="-I/tmp/jansson-universal/include" JANSSON_LIBS="-L/tmp/jansson-universal/lib -ljansson" CFLAGS="-target arm64-apple-macos11" CXXFLAGS="-target arm64-apple-macos11" make DEBUG=1 && make install PREFIX=./binary_debug/arm64
     - name: Build discord_presence with debugging symbols (x86_64)
-      run: make clean && CFLAGS="-target x86_64-apple-macos10.12" CXXFLAGS="-target x86_64-apple-macos10.12" make DEBUG=1 && make install PREFIX=./binary_debug/x86_64
+      run: make clean && JANSSON_CFLAGS="-I/tmp/jansson-universal/include" JANSSON_LIBS="-L/tmp/jansson-universal/lib -ljansson" CFLAGS="-target x86_64-apple-macos10.12" CXXFLAGS="-target x86_64-apple-macos10.12" make DEBUG=1 && make install PREFIX=./binary_debug/x86_64
     - name: Combine both archs with debugging symbols
       run: lipo -create -output binary_debug/discord_presence.dylib binary_debug/arm64/discord_presence.dylib binary_debug/x86_64/discord_presence.dylib && rm -r binary_debug/x86_64 binary_debug/arm64
     - name: Upload artifact macos-${{ steps.vars.outputs.sha_short }}.zip

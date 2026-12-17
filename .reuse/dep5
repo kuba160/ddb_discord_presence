@@ -9,7 +9,7 @@ Copyright: 1998-2010 Daniel Stenberg <daniel@haxx.se>, et al.
 License: curl
 
 Files: artwork/artwork_internal.?
-       artwork/lastfm.?
+       artwork/musicbrainz.?
        artwork/escape.h
 Copyright: 2009-2021 Alexey Yakovenko and other contributors
 License: Zlib

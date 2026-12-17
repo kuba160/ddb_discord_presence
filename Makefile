@@ -17,8 +17,16 @@ endif
 CC?=gcc
 CXX?=g++
 STD?=gnu99
+JANSSON_CFLAGS ?= $(shell command -v pkg-config >/dev/null 2>&1 && pkg-config --cflags jansson)
+JANSSON_LIBS ?= $(shell command -v pkg-config >/dev/null 2>&1 && pkg-config --libs jansson || echo -ljansson)
 CFLAGS+=$(COPT) -fPIC -I /usr/local/include -I discord-rpc/include -I . -Wall
+CFLAGS+=$(JANSSON_CFLAGS)
 CXXFLAGS+=$(CXXOPT) -fPIC -I /usr/local/include -I . -Wall
+CFLAGS+=-fblocks
+BLOCKS_LIBS=-lBlocksRuntime
+ifeq ($(UNAME_S),Darwin)
+    BLOCKS_LIBS=
+endif
 ifeq ($(UNAME_S),Darwin)
     CFLAGS+=-I $(DEADBEEF_OSX)/Contents/Headers
     CXXFLAGS+=-I $(DEADBEEF_OSX)/Contents/Headers
@@ -33,8 +41,8 @@ ifeq ($(UNAME_S),Darwin)
     PREFIX=$(DEADBEEF_OSX)/Contents/Resources
 endif
 PLUGNAME=discord_presence
-LIBS=libdiscord-rpc.a -lpthread
-ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/lastfm.o
+LIBS=libdiscord-rpc.a -lpthread -ldispatch $(BLOCKS_LIBS) $(JANSSON_LIBS)
+ARTWORK_OBJS=artwork/artwork_internal.o artwork/escape.o artwork/musicbrainz.o
 
 all: libdiscord-rpc.a discord_presence
 

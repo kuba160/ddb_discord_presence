@@ -3,8 +3,9 @@
 //
 // SPDX-License-Identifier: Zlib
 
-#include "artwork/lastfm.h"
+#include "artwork/musicbrainz.h"
 #include "discord_rpc.h"
+#include <dispatch/dispatch.h>
 #include <deadbeef/deadbeef.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -20,6 +21,9 @@ DB_misc_t plugin;
 
 #define APPLICATION_ID "424928021309554698"
 #define MAX_LEN 256
+#define MUSICBRAINZ_ID_LEN 37
+#define ARTIST_KEY_COUNT 4
+#define ARTWORK_CACHE_SIZE 8
 
 DB_functions_t *deadbeef;
 char discord_enabled = 0;
@@ -101,11 +105,110 @@ is_streaming () {
 #define STATUS_SONGCHANGED 2
 #define STATUS_SEEKED 3
 
-int playback_status;
-float song_len;
+typedef struct {
+    int playback_status;
+    float song_len;
+} presence_update_t;
+
+static dispatch_queue_t presence_queue;
+dispatch_queue_t sync_queue;
+
+static struct {
+    int valid;
+    int found;
+    char album[MAX_LEN];
+    char album_artist[MAX_LEN];
+    char release_id[MUSICBRAINZ_ID_LEN];
+    char release_group_id[MUSICBRAINZ_ID_LEN];
+    char image_url[MAX_LEN];
+} artwork_cache[ARTWORK_CACHE_SIZE];
+static size_t artwork_cache_next;
+
+static int
+is_musicbrainz_id (const char *id) {
+    if (strlen(id) != MUSICBRAINZ_ID_LEN - 1 || strspn(id, "0123456789abcdefABCDEF-") != MUSICBRAINZ_ID_LEN - 1) {
+        return 0;
+    }
+    return 1;
+}
 
 static void
-updateDiscordPresence (void *_) {
+get_musicbrainz_id (DB_playItem_t *track, const char *key, const char *alt_key,
+                    char id[MUSICBRAINZ_ID_LEN]) {
+    char value[MAX_LEN];
+    id[0] = 0;
+    const char *keys[] = {key, alt_key};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        value[0] = 0;
+        deadbeef->pl_get_meta(track, keys[i], value, sizeof(value));
+        value[sizeof(value) - 1] = 0;
+        if (is_musicbrainz_id(value)) {
+            memcpy(id, value, MUSICBRAINZ_ID_LEN);
+            return;
+        }
+    }
+}
+
+static int
+get_cached_artwork (const char *album, const char *artist_tag,
+                    char artists[ARTIST_KEY_COUNT][MAX_LEN], const char *release_id,
+                    const char *release_group_id, char *image_url) {
+    const char *album_artist = artists[1][0] ? artists[1] : artist_tag;
+    for (int i = 0; i < ARTWORK_CACHE_SIZE; ++i) {
+        if (artwork_cache[i].valid && !strcmp(artwork_cache[i].album, album) &&
+            !strcmp(artwork_cache[i].album_artist, album_artist) &&
+            !strcmp(artwork_cache[i].release_id, release_id) &&
+            !strcmp(artwork_cache[i].release_group_id, release_group_id)) {
+            if (artwork_cache[i].found) {
+                strcpy(image_url, artwork_cache[i].image_url);
+            }
+            return artwork_cache[i].found;
+        }
+    }
+
+    int found = 0;
+    if (release_id[0] &&
+        fetch_from_coverartarchive("release", release_id, image_url, MAX_LEN) > 0) {
+        found = 1;
+    }
+    if (!found && release_group_id[0] &&
+        fetch_from_coverartarchive("release-group", release_group_id, image_url, MAX_LEN) > 0) {
+        found = 1;
+    }
+
+    for (int i = 0; i < ARTIST_KEY_COUNT; ++i) {
+        if (!found && artists[i][0]) {
+            const char *lookup_artist_tag = artist_tag[0] ? artist_tag : artists[i];
+            int ret = fetch_from_musicbrainz(artists[i], album, lookup_artist_tag, image_url, MAX_LEN);
+            if (ret > 0) {
+                found = 1;
+                break;
+            }
+        }
+    }
+
+    size_t cache_index = artwork_cache_next;
+    artwork_cache_next = (artwork_cache_next + 1) % ARTWORK_CACHE_SIZE;
+    artwork_cache[cache_index].valid = 0;
+    artwork_cache[cache_index].found = found;
+    strcpy(artwork_cache[cache_index].album, album);
+    strcpy(artwork_cache[cache_index].album_artist, album_artist);
+    strcpy(artwork_cache[cache_index].release_id, release_id);
+    strcpy(artwork_cache[cache_index].release_group_id, release_group_id);
+    if (found) {
+        strcpy(artwork_cache[cache_index].image_url, image_url);
+    }
+    artwork_cache[cache_index].valid = 1;
+    return found;
+}
+
+static void
+updateDiscordPresence (void *context) {
+    presence_update_t *update = context;
+    int playback_status = update->playback_status;
+    float song_len = update->song_len;
+    free(update);
+
     trace("updateDiscordPresence\n");
     // Arguments:
     //     playback_status: as above
@@ -192,28 +295,34 @@ updateDiscordPresence (void *_) {
     discordPresence.largeImageKey = deadbeef->conf_get_int("discord_presence.default_icon", 1) ? "deadbeef" : "default";
     discordPresence.smallImageKey = 0;
 
-    static const char *artist_keys[4] = {"artist", "album artist", "composer", "performer"};
-#define ARTIST_KEY_COUNT (sizeof(artist_keys) / sizeof(artist_keys[0]))
+    static const char *artist_keys[ARTIST_KEY_COUNT] = {"artist", "album artist", "composer", "performer"};
+    char musicbrainz_link[MAX_LEN];
+    if (deadbeef->conf_get_int("discord_presence.musicbrainz_cover", 1)) {
+        char musicbrainz_album[MAX_LEN];
+        *musicbrainz_album = 0;
+        deadbeef->pl_get_meta(nowplaying, "album", musicbrainz_album, MAX_LEN);
+        musicbrainz_album[MAX_LEN - 1] = 0;
 
-    char lastfm_link[MAX_LEN];
-    if (deadbeef->conf_get_int("discord_presence.lastfm_cover", 1)) {
-        char lastfm_album[MAX_LEN];
-        *lastfm_album = 0;
-        deadbeef->pl_get_meta(nowplaying, "album", lastfm_album, MAX_LEN);
+        char musicbrainz_artists[ARTIST_KEY_COUNT][MAX_LEN] = {{0}};
+        for (int i = 0; i < ARTIST_KEY_COUNT; ++i) {
+            *musicbrainz_artists[i] = 0;
+            deadbeef->pl_get_meta(nowplaying, artist_keys[i], musicbrainz_artists[i], MAX_LEN);
+            musicbrainz_artists[i][MAX_LEN - 1] = 0;
+        }
 
-        if (lastfm_album[0]) {
-            char lastfm_artist[MAX_LEN];
-            for (int i = 0; i < ARTIST_KEY_COUNT; ++i) {
-                *lastfm_artist = 0;
-                deadbeef->pl_get_meta(nowplaying, artist_keys[i], lastfm_artist, MAX_LEN);
-                if (lastfm_artist[0]) {
-                    int ret = fetch_from_lastfm(lastfm_artist, lastfm_album, lastfm_link, MAX_LEN);
-                    if (ret > 0) {
-                        discordPresence.largeImageKey = lastfm_link;
-                        break;
-                    }
-                }
-            }
+        char musicbrainz_release_id[MUSICBRAINZ_ID_LEN];
+        char musicbrainz_release_group_id[MUSICBRAINZ_ID_LEN];
+        get_musicbrainz_id(nowplaying, "MUSICBRAINZ_ALBUMID", "MusicBrainz Album Id",
+                           musicbrainz_release_id);
+        get_musicbrainz_id(nowplaying, "MUSICBRAINZ_RELEASEGROUPID",
+                           "MusicBrainz Release Group Id", musicbrainz_release_group_id);
+
+        if ((musicbrainz_album[0] || musicbrainz_release_id[0] ||
+             musicbrainz_release_group_id[0]) &&
+            get_cached_artwork(musicbrainz_album, musicbrainz_artists[0],
+                               musicbrainz_artists, musicbrainz_release_id,
+                               musicbrainz_release_group_id, musicbrainz_link)) {
+            discordPresence.largeImageKey = musicbrainz_link;
         }
     }
 
@@ -239,11 +348,20 @@ updateDiscordPresence (void *_) {
     deadbeef->pl_item_unref(nowplaying);
 }
 
-void
-create_update_thread (int ps, float slen) {
-    playback_status = ps;
-    song_len = slen;
-    deadbeef->thread_start(updateDiscordPresence, NULL);
+static void
+queue_presence_update (int ps, float slen) {
+    if (!presence_queue) {
+        return;
+    }
+    presence_update_t *update = malloc(sizeof(*update));
+    if (!update) {
+        return;
+    }
+    update->playback_status = ps;
+    update->song_len = slen;
+    dispatch_async(presence_queue, ^{
+        updateDiscordPresence(update);
+    });
 }
 
 static int
@@ -272,7 +390,7 @@ discord_presence_message (uint32_t id, uintptr_t ctx, uint32_t p1, uint32_t p2) 
                     // this has been fixed in commit d63a53bf70f09bc8534f6394580221c0af1babeb (2018-05-23)
                     //if ( ((ddb_event_trackchange_t *)ctx)->to != ((ddb_event_trackchange_t *)ctx)->from) {
                     float nextitem_length = deadbeef->pl_get_item_duration(((ddb_event_trackchange_t *)ctx)->to);
-                    create_update_thread(STATUS_SONGCHANGED, nextitem_length);
+                    queue_presence_update(STATUS_SONGCHANGED, nextitem_length);
                     //}
                 }
                 else {
@@ -283,7 +401,7 @@ discord_presence_message (uint32_t id, uintptr_t ctx, uint32_t p1, uint32_t p2) 
             break;
         case DB_EV_SEEKED:
             if (discord_enabled) {
-                create_update_thread(STATUS_SEEKED, 0);
+                queue_presence_update(STATUS_SEEKED, 0);
             }
             break;
         case DB_EV_PAUSED:
@@ -292,7 +410,7 @@ discord_presence_message (uint32_t id, uintptr_t ctx, uint32_t p1, uint32_t p2) 
                     Discord_ClearPresence();
                 }
                 else {
-                    create_update_thread(p1, 0);
+                    queue_presence_update(p1, 0);
                 }
             }
             break;
@@ -307,6 +425,8 @@ discord_presence_message (uint32_t id, uintptr_t ctx, uint32_t p1, uint32_t p2) 
 
 static int
 discord_presence_start () {
+    sync_queue = dispatch_queue_create("discord_presence_artwork_sync", DISPATCH_QUEUE_SERIAL);
+    presence_queue = dispatch_queue_create("discord_presence_updates", DISPATCH_QUEUE_SERIAL);
     int enable = deadbeef->conf_get_int("discord_presence.enable", 1);
     if (enable) {
         discordInit();
@@ -330,9 +450,20 @@ discord_presence_start () {
 
 static int
 discord_presence_stop () {
+    if (presence_queue) {
+        dispatch_sync(presence_queue, ^{});
+    }
     if (discord_enabled) {
         Discord_Shutdown();
         discord_enabled = 0;
+    }
+    if (presence_queue) {
+        dispatch_release(presence_queue);
+        presence_queue = NULL;
+    }
+    if (sync_queue) {
+        dispatch_release(sync_queue);
+        sync_queue = NULL;
     }
     return 0;
 }
@@ -345,7 +476,7 @@ static const char settings_dlg[] =
     "property \"Icon text format\" entry discord_presence.icon_script \"%album%\";\n"
     "property \"Show paused icon\" checkbox discord_presence.paused_icon 1;\n"
     "property \"Hide presence on pause\" checkbox discord_presence.hide_on_pause 1;\n"
-    "property \"Display cover from last.fm\" checkbox discord_presence.lastfm_cover 1;\n"
+    "property \"Display cover from MusicBrainz\" checkbox discord_presence.musicbrainz_cover 1;\n"
     "property \"Use default deadbeef icon\" checkbox discord_presence.default_icon 1;\n";
 
 DB_misc_t plugin = {
@@ -353,7 +484,7 @@ DB_misc_t plugin = {
     .plugin.api_vminor = 10,
     .plugin.type = DB_PLUGIN_MISC,
     .plugin.version_major = 1,
-    .plugin.version_minor = 7,
+    .plugin.version_minor = 8,
     .plugin.id = "discord_presence",
     .plugin.name = "Discord Rich Presence Plugin",
     .plugin.descr = "Discord Rich Presence Plugin shows your current playing track on your Discord status.\n"

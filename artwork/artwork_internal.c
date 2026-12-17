@@ -24,7 +24,7 @@
 #ifdef HAVE_CONFIG_H
     #include "../../config.h"
 #endif
-//#include <dispatch/dispatch.h>
+#include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <string.h>
 #include <libgen.h>
@@ -40,7 +40,7 @@
 #define trace(...)
 
 extern DB_functions_t *deadbeef;
-//extern dispatch_queue_t sync_queue;
+extern dispatch_queue_t sync_queue;
 
 #define MAX_REQUESTS FETCH_CONCURRENT_LIMIT
 static DB_FILE *_requests[MAX_REQUESTS]; // all current open requests
@@ -50,10 +50,23 @@ new_http_request (const char *url) {
     errno = 0;
 
     DB_FILE *http_request = deadbeef->fopen (url);
+    if (!http_request) {
+        return NULL;
+    }
 
-    int registered = 0;
-
-    //dispatch_sync(sync_queue, ^{
+    __block int registered = 0;
+    if (sync_queue) {
+        dispatch_sync(sync_queue, ^{
+            for (int i = 0; i < MAX_REQUESTS; i++) {
+                if (_requests[i] == NULL) {
+                    _requests[i] = http_request;
+                    registered = 1;
+                    break;
+                }
+            }
+        });
+    }
+    else {
         for (int i = 0; i < MAX_REQUESTS; i++) {
             if (_requests[i] == NULL) {
                 _requests[i] = http_request;
@@ -61,7 +74,7 @@ new_http_request (const char *url) {
                 break;
             }
         }
-    //});
+    }
 
     if (!registered) {
         deadbeef->fclose (http_request);
@@ -72,26 +85,47 @@ new_http_request (const char *url) {
     return http_request;
 }
 
-// Make sure to call on sync queue
+// Abort open requests while holding the request registry queue.
 void
 artwork_abort_all_http_requests (void) {
-    for (int i = 0; i < MAX_REQUESTS; i++) {
-        if (_requests[i] != NULL) {
-            deadbeef->fabort (_requests[i]);
+    if (sync_queue) {
+        dispatch_sync(sync_queue, ^{
+            for (int i = 0; i < MAX_REQUESTS; i++) {
+                if (_requests[i] != NULL) {
+                    deadbeef->fabort(_requests[i]);
+                }
+            }
+        });
+    }
+    else {
+        for (int i = 0; i < MAX_REQUESTS; i++) {
+            if (_requests[i] != NULL) {
+                deadbeef->fabort(_requests[i]);
+            }
         }
     }
 }
 
 static void
 close_http_request (DB_FILE *request) {
-    //dispatch_sync(sync_queue, ^{
+    if (sync_queue) {
+        dispatch_sync(sync_queue, ^{
+            for (int i = 0; i < MAX_REQUESTS; i++) {
+                if (_requests[i] == request) {
+                    _requests[i] = NULL;
+                    break;
+                }
+            }
+        });
+    }
+    else {
         for (int i = 0; i < MAX_REQUESTS; i++) {
             if (_requests[i] == request) {
                 _requests[i] = NULL;
                 break;
             }
         }
-    //});
+    }
     deadbeef->fclose (request);
 }
 
